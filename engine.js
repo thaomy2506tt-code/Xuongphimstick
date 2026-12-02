@@ -25,17 +25,18 @@ const clouds = Array.from({ length: 6 }, (_, i) => ({
   puffs: Array.from({ length: 5 }, (_, p) => ({ dx: (p - 2) * 34 + (Math.random() - 0.5) * 14, dy: (Math.random() - 0.5) * 14, r: 46 + Math.random() * 34 }))
 }));
 
-let structures = [], debris = [], groundCracks = [], particles = [], projectiles = [], shockwaves = [], slashMarks = [], clones = [];
+let structures = [], debris = [], groundCracks = [], particles = [], projectiles = [], shockwaves = [], clones = [];
 let screenEffects = [], speechBubbles = [], activeSigil = null;
 let banner = { text: '', color: '#fff', timer: 0 };
 let domainState = { active: false, timer: 0 };
-let koScreen = { active: false, title: '', timer: 0 };
+let koScreen = { active: false, title: '', sub: '', timer: 0 };
 
-let matchEnded = false, autoFight = false, autoStopOnKO = true;
-let timeScale = 1.0, slowMoTimer = 0, slowMoCaster = null, slowMoZoom = 1.65, slowMoColor = '#38bdf8';
-let hitStop = 0, impactFlash = 0, cinemaBarHeight = 0;
+let matchEnded = false, matchElapsed = 0, autoFight = false, autoStopOnKO = true;
+let timeScale = 1.0, slowMoTimer = 0, slowMoCaster = null, slowMoZoom = 1.72, slowMoColor = '#38bdf8';
+let hitStop = 0, impactFlash = 0, impactInvert = 0, cinemaBarHeight = 0;
+let skyTint = { color: '#38bdf8', alpha: 0 };
 let timeFreeze = { active: false, timer: 0, caster: null };
-let recorder = null, chunks = [], autoStopTimer = null, rematchTimer = null;
+let recorder = null, chunks = [], autoStopTimer = null;
 
 const cam = { x: WORLD_W / 2, y: GROUND_Y - 150, screenY: GROUND_Y, zoom: 0.72, shake: 0 };
 
@@ -53,17 +54,18 @@ function initEnvironment() {
     { x: 1080, w: 54, h: 215, hp: 180, maxHp: 180, respawn: 0 }, { x: 1360, w: 130, h: 145, hp: 160, maxHp: 160, arch: true, respawn: 0 },
     { x: 1680, w: 48, h: 185, hp: 140, maxHp: 140, respawn: 0 }
   ];
-  debris = []; groundCracks = []; slashMarks = []; projectiles = []; screenEffects = [];
-  koScreen.active = false; domainState.active = false; matchEnded = false; clearTimeout(rematchTimer);
+  debris = []; groundCracks = []; projectiles = []; screenEffects = []; clones = [];
+  koScreen.active = false; domainState.active = false; matchEnded = false; matchElapsed = 0;
+  skyTint.alpha = 0;
 }
-function addGroundCrack(x, depth = 130, glow = '#f97316') {
-  groundCracks.push({ x, depth: Math.min(240, depth), spread: 32 + Math.random() * 40, glow, life: 2.8, maxLife: 2.8 });
+function addGroundCrack(x, depth = 140, glow = '#f97316') {
+  groundCracks.push({ x, depth: Math.min(260, depth), spread: 34 + Math.random() * 44, glow, life: 3.2, maxLife: 3.2 });
   if (groundCracks.length > 6) groundCracks.shift();
 }
 function damageStructureAt(x, radius, dmg, forceX = 0) {
   for (const s of structures) {
     if (s.hp > 0 && Math.abs(s.x - x) < radius + s.w * 0.5) {
-      s.hp -= dmg; cam.shake = Math.max(cam.shake, 10);
+      s.hp -= dmg; cam.shake = Math.max(cam.shake, 11);
       for (let k = 0; k < 8; k++) debris.push({ x: s.x + (Math.random() - 0.5) * s.w, y: GROUND_Y - Math.random() * s.h, vx: forceX * 0.35 + (Math.random() - 0.5) * 240, vy: -130 - Math.random() * 230, size: 7 + Math.random() * 12, rot: Math.random() * 6, vrot: (Math.random() - 0.5) * 8 });
       if (s.hp <= 0) { s.hp = 0; s.respawn = 6.5; sfx(130, 32, 0.35, 'square', 0.15); }
     }
@@ -80,55 +82,70 @@ const p1 = new Fighter(WORLD_W / 2 - 150, 1, 'P1', '#ff2a4b', '#ff4d6d', 'sword'
 const p2 = new Fighter(WORLD_W / 2 + 150, -1, 'P2', '#38bdf8', '#7dd3fc', 'spear');
 initEnvironment();
 
-function triggerCinematicSlowMo(caster, duration, color, zoomTarget = 1.65) {
-  timeScale = 0.09;
+function triggerCinematicSlowMo(caster, duration, color, zoomTarget = 1.72) {
+  timeScale = 0.08;
   slowMoTimer = duration;
   slowMoCaster = caster;
   slowMoZoom = zoomTarget;
   slowMoColor = color;
-  for (let i = 0; i < 28; i++) {
-    const ang = (i / 28) * Math.PI * 2;
-    const dist = 150 + Math.random() * 90;
+  skyTint = { color, alpha: 0.22 };
+  for (let i = 0; i < 32; i++) {
+    const ang = (i / 32) * Math.PI * 2;
+    const dist = 160 + Math.random() * 100;
     particles.push({
       x: caster.x + Math.cos(ang) * dist,
       y: (caster.y - 45) + Math.sin(ang) * dist,
-      vx: -Math.cos(ang) * 340,
-      vy: -Math.sin(ang) * 340,
-      life: 0.55, maxLife: 0.55, r: 3.5, color, gravity: 0
+      vx: -Math.cos(ang) * 360, vy: -Math.sin(ang) * 360,
+      life: 0.55, maxLife: 0.55, r: 3.8, color, gravity: 0
     });
   }
 }
-
-function triggerFullScreenSkill(caster, target, mode = null) {
-  const modes = ['sword_rain', 'sky_thunder', 'meteor_storm', 'screen_slash', 'black_hole'];
-  const type = mode || modes[Math.floor(Math.random() * modes.length)];
+// 8 ĐẠI CHIÊU HOÀNH TRÁNG (KAME BEAM, CỘT RỒNG LỬA/SÉT, MƯA KIẾM, XÉ MÀN HÌNH, HỐ ĐEN, THIÊN THẠCH, BĂNG PHONG, ẢNH PHÂN THÂN)
+function triggerSpectacularSkill(caster, target, mode, color) {
   const dir = target.x >= caster.x ? 1 : -1;
+  skyTint = { color: color || '#fde047', alpha: 0.28 };
+  impactInvert = 0.07; // Chớp khung hình âm bản Anime Impact Frame!
 
-  if (type === 'sword_rain') {
-    banner = { text: '🌌 VẠN KIẾM QUY TÔNG — PHỦ TRỜI!', color: '#fde047', timer: 2.2 };
-    const swords = Array.from({ length: 28 }, (_, i) => ({ x: (i / 28) * W + 15, y: -60 - Math.random() * 320, vy: 1450 + Math.random() * 400, color: i % 2 === 0 ? '#fde047' : '#38bdf8' }));
-    screenEffects.push({ type: 'sword_rain', swords, life: 1.3 });
-    target.takeDamage(145, dir * 320, -240, '#fde047');
-  } else if (type === 'sky_thunder') {
-    banner = { text: '⚡ CỬU THIÊN LÔI KIẾP — TOÀN MÀN HÌNH!', color: '#38bdf8', timer: 2.2 };
-    const bolts = Array.from({ length: 8 }, (_, i) => 60 + i * 85 + (Math.random() - 0.5) * 30);
-    screenEffects.push({ type: 'sky_thunder', bolts, life: 0.65 });
-    target.status.shock = 3.0; target.takeDamage(150, dir * 280, -340, '#38bdf8');
-  } else if (type === 'meteor_storm') {
-    banner = { text: '☄️ THIÊN THẠCH HỦY DIỆT!', color: '#f97316', timer: 2.2 };
-    const meteors = Array.from({ length: 12 }, () => ({ x: 120 + Math.random() * (W + 240), y: -80 - Math.random() * 450, vx: -580, vy: 1150, r: 16 + Math.random() * 14 }));
-    screenEffects.push({ type: 'meteor_storm', meteors, life: 1.4 });
-    target.status.burn = 3.5; target.takeDamage(155, dir * 420, -280, '#f97316');
-  } else if (type === 'screen_slash') {
-    banner = { text: '⚔️ NHẤT KIẾM XÉ ĐÔI KHÔNG GIAN!', color: '#f43f5e', timer: 2.2 };
-    screenEffects.push({ type: 'screen_slash', life: 0.75 });
-    impactFlash = 0.16; target.takeDamage(160, dir * 520, -300, '#f43f5e');
-  } else if (type === 'black_hole') {
-    banner = { text: '🌀 HỐ ĐEN NUỐT CHỬNG VŨ TRỤ!', color: '#c084fc', timer: 2.4 };
+  if (mode === 'kame_beam') {
+    projectiles.push({ type: 'kame_beam', x: caster.x + dir * 32, y: caster.y - 52, dir, len: 1200, w: 92, life: 0.85, maxLife: 0.85, color: color || '#38bdf8' });
+    target.takeDamage(185, dir * 560, -260, color);
+  } else if (mode === 'dragon_pillar') {
+    projectiles.push({ type: 'dragon_pillar', x: target.x, w: 120, life: 0.9, maxLife: 0.9, color: color || '#f97316' });
+    target.status.burn = 3.5;
+    target.takeDamage(190, dir * 320, -420, color);
+  } else if (mode === 'sword_rain') {
+    const swords = Array.from({ length: 34 }, (_, i) => ({
+      x: (i / 34) * W + 12, y: -50 - Math.random() * 340, vy: 1550 + Math.random() * 420, color: i % 2 === 0 ? '#fde047' : '#38bdf8'
+    }));
+    screenEffects.push({ type: 'sword_rain', swords, life: 1.35 });
+    target.takeDamage(180, dir * 340, -260, '#fde047');
+  } else if (mode === 'sky_thunder') {
+    const bolts = Array.from({ length: 9 }, (_, i) => 55 + i * 76 + (Math.random() - 0.5) * 30);
+    screenEffects.push({ type: 'sky_thunder', bolts, life: 0.75 });
+    target.status.shock = 3.2;
+    target.takeDamage(185, dir * 300, -360, '#38bdf8');
+  } else if (mode === 'meteor_storm') {
+    const meteors = Array.from({ length: 14 }, () => ({
+      x: 100 + Math.random() * (W + 260), y: -80 - Math.random() * 460, vx: -620, vy: 1220, r: 18 + Math.random() * 14
+    }));
+    screenEffects.push({ type: 'meteor_storm', meteors, life: 1.45 });
+    target.status.burn = 3.5;
+    target.takeDamage(190, dir * 440, -300, '#f97316');
+  } else if (mode === 'screen_slash') {
+    screenEffects.push({ type: 'screen_slash', life: 0.85, color: color || '#f43f5e' });
+    target.takeDamage(195, dir * 540, -320, color || '#f43f5e');
+  } else if (mode === 'black_hole') {
     screenEffects.push({ type: 'black_hole', x: W * 0.5, y: GROUND_Y * 0.48, life: 1.6, maxLife: 1.6 });
-    target.takeDamage(150, -dir * 380, -360, '#c084fc');
+    target.takeDamage(185, -dir * 420, -380, '#c084fc');
+  } else if (mode === 'clone_blitz') {
+    for (let c = 0; c < 5; c++) {
+      const ang = (c / 5) * Math.PI * 2;
+      clones.push({ x: target.x + Math.cos(ang) * 95, y: target.y - 20 + Math.sin(ang) * 40, color: color || '#22d3ee', life: 0.8 });
+    }
+    screenEffects.push({ type: 'screen_slash', life: 0.7, color: color || '#22d3ee' });
+    target.takeDamage(180, dir * 420, -320, color);
   }
-  cam.shake = 22; addGroundCrack(target.x, 220, '#fde047'); sfx(110, 28, 0.75, 'sawtooth', 0.22);
+  cam.shake = 24; addGroundCrack(target.x, 230, color || '#fde047'); sfx(105, 26, 0.8, 'sawtooth', 0.22);
 }
 
 function castSkillFrom100(caster, target, sk) {
@@ -139,34 +156,43 @@ function castSkillFrom100(caster, target, sk) {
   caster.dir = target.x >= caster.x ? 1 : -1;
   if (sk.weapon) caster.weapon = sk.weapon;
 
-  triggerCinematicSlowMo(caster, 0.78, sk.color, 1.65);
+  triggerCinematicSlowMo(caster, 0.72, sk.color, 1.72);
   banner = { text: `#${sk.id} ${sk.name}`, color: sk.color, timer: 2.0 };
-  activeSigil = { x: caster.x, y: caster.y - 45, color: sk.color, timer: 0.82 };
+  activeSigil = { x: caster.x, y: caster.y - 45, color: sk.color, timer: 0.78 };
   sayBubble(caster, randQuote(QUOTES.skill), sk.color, 1.8);
   sfx(220, 660, 0.35, 'sine', 0.13);
 
   setTimeout(() => {
     caster.state = 'idle'; if (matchEnded) return;
     const dir = target.x >= caster.x ? 1 : -1, a = sk.arch;
-    if (sk.fullscreen) {
-      if (a === 'thunder') triggerFullScreenSkill(caster, target, 'sky_thunder');
-      else if (a === 'fire' || a === 'earth') triggerFullScreenSkill(caster, target, 'meteor_storm');
-      else if (a === 'slash' || a === 'phantom') triggerFullScreenSkill(caster, target, 'screen_slash');
-      else if (a === 'gravity' || a === 'shadow') triggerFullScreenSkill(caster, target, 'black_hole');
-      else triggerFullScreenSkill(caster, target, 'sword_rain');
-      return;
-    }
+
     if (a === 'wallcling') { caster.clingToScreenEdge(Math.random() < 0.5 ? -1 : 1); }
-    else if (a === 'fly') { caster.leapToSky(target.x); target.takeDamage(85, dir * 240, -580, sk.color); }
-    else if (a === 'timestop' || a === 'rewind') { timeFreeze = { active: true, timer: 2.8, caster }; shockwaves.push({ x: caster.x, y: caster.y - 40, r: 10, maxR: 620, color: sk.color, alpha: 0.95 }); }
-    else if (a === 'ice') { target.status.frozen = 3.2; target.takeDamage(110, dir * 180, -120, '#67e8f9'); }
-    else if (a === 'bind' || a === 'cage' || a === 'water') { target.status.bind = 3.4; target.takeDamage(95, 0, -140, sk.color); }
-    else if (a === 'clone' || a === 'summon') { clones.push({ x: caster.x - dir * 60, y: caster.y, color: sk.color, life: 3.5 }); target.takeDamage(105, dir * 280, -160, sk.color); }
-    else if (a === 'shield' || a === 'buff' || a === 'heal') { caster.status.shield = 4.0; caster.hp = Math.min(1000, caster.hp + 140); shockwaves.push({ x: caster.x, y: caster.y - 40, r: 10, maxR: 130, color: sk.color, alpha: 0.9 }); }
-    else if (a === 'stealth' || a === 'teleport' || a === 'swap') { caster.status.stealth = 2.5; caster.x = target.x + dir * 70; caster.dir = -dir; target.takeDamage(110, -dir * 340, -220, sk.color); }
-    else if (a === 'poison' || a === 'curse' || a === 'drain') { target.status.poison = 4.2; caster.hp = Math.min(1000, caster.hp + 80); target.takeDamage(105, dir * 200, -120, sk.color); }
-    else { caster.vx = dir * 740; target.takeDamage(120, dir * 420, -240, sk.color); }
-  }, 520);
+    else if (a === 'fly') { caster.leapToSky(target.x); triggerSpectacularSkill(caster, target, 'clone_blitz', sk.color); }
+    else if (a === 'timestop' || a === 'rewind') {
+      timeFreeze = { active: true, timer: 2.6, caster };
+      shockwaves.push({ x: caster.x, y: caster.y - 40, r: 10, maxR: 680, color: sk.color, alpha: 0.95 });
+      target.takeDamage(150, dir * 320, -240, sk.color);
+    } else if (a === 'ice') {
+      target.status.frozen = 3.0;
+      triggerSpectacularSkill(caster, target, 'sword_rain', '#67e8f9');
+    } else if (a === 'thunder') {
+      triggerSpectacularSkill(caster, target, 'sky_thunder', '#38bdf8');
+    } else if (a === 'fire' || a === 'earth' || a === 'shockwave') {
+      triggerSpectacularSkill(caster, target, Math.random() < 0.5 ? 'dragon_pillar' : 'meteor_storm', sk.color);
+    } else if (a === 'beam') {
+      triggerSpectacularSkill(caster, target, 'kame_beam', sk.color);
+    } else if (a === 'gravity' || a === 'shadow') {
+      triggerSpectacularSkill(caster, target, 'black_hole', sk.color);
+    } else if (a === 'slash' || a === 'phantom' || a === 'crit') {
+      triggerSpectacularSkill(caster, target, 'screen_slash', sk.color);
+    } else if (a === 'shield' || a === 'buff' || a === 'heal') {
+      caster.status.shield = 4.0; caster.hp = Math.min(1000, caster.hp + 150);
+      triggerSpectacularSkill(caster, target, 'clone_blitz', sk.color);
+    } else {
+      const pool = ['kame_beam', 'dragon_pillar', 'sword_rain', 'screen_slash', 'clone_blitz'];
+      triggerSpectacularSkill(caster, target, pool[sk.id % pool.length], sk.color);
+    }
+  }, 480);
 }
 
 function triggerUltimateFinisher(caster, target, ultId) {
@@ -175,55 +201,78 @@ function triggerUltimateFinisher(caster, target, ultId) {
   const ultInfo = SKILLS_100.find(s => s.id === ultId) || SKILLS_100[90];
   if (ultInfo.weapon) caster.weapon = ultInfo.weapon;
 
-  banner = { text: `ULTIMATE #${ultInfo.id}: ${ultInfo.name}`, color: '#fde047', timer: 3.6 };
+  banner = { text: `ULTIMATE #${ultInfo.id}: ${ultInfo.name}`, color: '#fde047', timer: 4.0 };
   sayBubble(caster, randQuote(QUOTES.ulti), '#fde047', 2.4);
-  triggerCinematicSlowMo(caster, 1.2, '#fde047', 1.88);
+  triggerCinematicSlowMo(caster, 1.15, '#fde047', 1.92);
   sfx(140, 880, 0.75, 'sawtooth', 0.2);
   caster.leapToSky(target.x);
 
   setTimeout(() => {
-    caster.state = 'idle'; impactFlash = 0.2; hitStop = 0.08; cam.shake = 28;
+    caster.state = 'idle'; impactFlash = 0.22; impactInvert = 0.12; hitStop = 0.09; cam.shake = 30;
     const dir = target.x >= caster.x ? 1 : -1;
-    if (ultId === 91) { domainState = { active: true, timer: 3.0 }; triggerFullScreenSkill(caster, target, 'screen_slash'); }
-    else if (ultId === 46) { triggerFullScreenSkill(caster, target, 'sword_rain'); }
-    else if (ultId === 100) { caster.awakenedTimer = 4.0; triggerFullScreenSkill(caster, target, 'sky_thunder'); }
-    else if (ultId === 25) { triggerFullScreenSkill(caster, target, 'screen_slash'); }
-    else if (ultId === 99) { triggerFullScreenSkill(caster, target, 'black_hole'); }
 
-    damageStructureAt(target.x, 340, 220, dir * 650);
-    target.hp = 0; target.vx = dir * 880; target.vy = -520;
-    sayBubble(target, randQuote(QUOTES.ko), '#f43f5e', 2.6);
-    koScreen = { active: true, title: `K.O. — #${ultInfo.id} ${ultInfo.name.toUpperCase()}`, timer: 3.0 };
+    if (ultId === 91) { domainState = { active: true, timer: 4.0 }; triggerSpectacularSkill(caster, target, 'screen_slash', '#fb7185'); }
+    else if (ultId === 46) { triggerSpectacularSkill(caster, target, 'sword_rain', '#fde047'); }
+    else if (ultId === 100) { caster.awakenedTimer = 5.0; triggerSpectacularSkill(caster, target, 'kame_beam', '#fde047'); }
+    else if (ultId === 25) { triggerSpectacularSkill(caster, target, 'screen_slash', '#f43f5e'); }
+    else if (ultId === 99) { triggerSpectacularSkill(caster, target, 'black_hole', '#c084fc'); }
+
+    damageStructureAt(target.x, 360, 240, dir * 680);
+    target.hp = 0; target.vx = dir * 920; target.vy = -540;
+    sayBubble(target, randQuote(QUOTES.ko), '#f43f5e', 3.0);
+
+    // Dừng trận đấu dứt điểm tại màn hình chiến thắng!
+    autoFight = false;
+    const autoBtn = document.getElementById('btn-auto');
+    autoBtn.textContent = '▶ Trận Mới';
+    autoBtn.classList.remove('running');
+    koScreen = {
+      active: true,
+      title: `🏆 ${caster.name} CHIẾN THẮNG — K.O.`,
+      sub: `Tuyệt kỹ kết liễu: #${ultInfo.id} ${ultInfo.name}`,
+      timer: 999
+    };
 
     if (autoStopOnKO && recorder && recorder.state === 'recording') {
       clearTimeout(autoStopTimer);
-      autoStopTimer = setTimeout(() => { if (recorder && recorder.state === 'recording') recorder.stop(); }, 2600);
-    } else {
-      rematchTimer = setTimeout(() => { p1.hp = 1000; p2.hp = 1000; matchEnded = false; koScreen.active = false; }, 3500);
+      autoStopTimer = setTimeout(() => { if (recorder && recorder.state === 'recording') recorder.stop(); }, 2500);
     }
-  }, 820);
+  }, 780);
 }
 function renderSkillBar() {
   const bar = document.getElementById('p1-skill-bar'); bar.innerHTML = '';
   p1.skills.forEach((sk) => {
     const b = document.createElement('button'); b.className = 'sk-btn'; b.innerHTML = `<b>#${sk.id}</b>${sk.name}`;
-    b.onclick = () => castSkillFrom100(p1, p2, sk); bar.appendChild(b);
+    b.onclick = () => {
+      if (matchEnded) resetArena();
+      castSkillFrom100(p1, p2, sk);
+    };
+    bar.appendChild(b);
   });
 }
 renderSkillBar();
 
+function resetArena() {
+  p1.x = WORLD_W / 2 - 150; p1.y = GROUND_Y; p1.vx = 0; p1.vy = 0; p1.hp = 1000; p1.afterimages = [];
+  p2.x = WORLD_W / 2 + 150; p2.y = GROUND_Y; p2.vx = 0; p2.vy = 0; p2.hp = 1000; p2.afterimages = [];
+  initEnvironment();
+}
+
 function update(rawDt) {
   if (hitStop > 0) { hitStop -= rawDt; return; }
   if (impactFlash > 0) impactFlash -= rawDt;
+  if (impactInvert > 0) impactInvert -= rawDt;
+  if (skyTint.alpha > 0) skyTint.alpha = Math.max(0, skyTint.alpha - rawDt * 0.16);
+
   if (slowMoTimer > 0) {
     slowMoTimer -= rawDt;
-    cinemaBarHeight += (84 - cinemaBarHeight) * 12 * rawDt;
+    cinemaBarHeight += (86 - cinemaBarHeight) * 12 * rawDt;
     if (slowMoTimer <= 0) { timeScale = 1.0; slowMoCaster = null; }
   } else {
     cinemaBarHeight += (0 - cinemaBarHeight) * 10 * rawDt;
   }
 
-  if (koScreen.active) { koScreen.timer -= rawDt; if (koScreen.timer <= 0) koScreen.active = false; }
+  if (autoFight && !matchEnded) matchElapsed += rawDt;
   if (domainState.active) { domainState.timer -= rawDt; if (domainState.timer <= 0) domainState.active = false; }
 
   const dt = Math.min(0.05, rawDt) * timeScale;
@@ -246,10 +295,10 @@ function update(rawDt) {
 
   if (!timeFreeze.active) {
     for (let i = projectiles.length - 1; i >= 0; i--) {
-      const pr = projectiles[i]; pr.life -= dt;
+      const pr = projectiles[i]; pr.life -= rawDt;
       if (pr.type === 'bullet') {
         pr.x += pr.vx * dt;
-        if (Math.abs(pr.x - pr.target.x) < 35) { pr.target.takeDamage(28, Math.sign(pr.vx) * 160, -80, pr.color); pr.life = 0; }
+        if (Math.abs(pr.x - pr.target.x) < 35) { pr.target.takeDamage(32, Math.sign(pr.vx) * 160, -80, pr.color); pr.life = 0; }
       }
       if (pr.life <= 0) projectiles.splice(i, 1);
     }
@@ -259,7 +308,6 @@ function update(rawDt) {
       if (se.type === 'meteor_storm') { for (const m of se.meteors) { m.x += m.vx * rawDt; m.y += m.vy * rawDt; } }
       if (se.life <= 0) screenEffects.splice(i, 1);
     }
-    for (let i = slashMarks.length - 1; i >= 0; i--) { slashMarks[i].life -= dt; if (slashMarks[i].life <= 0) slashMarks.splice(i, 1); }
     for (let i = clones.length - 1; i >= 0; i--) { clones[i].life -= dt; if (clones[i].life <= 0) clones.splice(i, 1); }
     for (let i = debris.length - 1; i >= 0; i--) { const d = debris[i]; d.vy += 980 * dt; d.x += d.vx * dt; d.y += d.vy * dt; d.rot += d.vrot * dt; if (d.y > GROUND_Y) { d.y = GROUND_Y; d.vy *= -0.35; d.vx *= 0.7; } if (Math.abs(d.vx) < 8 && d.y >= GROUND_Y - 1) debris.splice(i, 1); }
     for (let i = particles.length - 1; i >= 0; i--) { const pt = particles[i]; pt.vy += pt.gravity * dt; pt.x += pt.vx * dt; pt.y += pt.vy * dt; pt.life -= dt; if (pt.life <= 0) particles.splice(i, 1); }
@@ -269,10 +317,9 @@ function update(rawDt) {
   if (slowMoTimer > 0 && slowMoCaster) {
     const targetX = slowMoCaster.x + slowMoCaster.dir * 26;
     const targetY = slowMoCaster.y - 46;
-    const targetScreenY = H * 0.46;
     cam.x += (targetX - cam.x) * 12 * rawDt;
     cam.y += (targetY - cam.y) * 12 * rawDt;
-    cam.screenY += (targetScreenY - cam.screenY) * 12 * rawDt;
+    cam.screenY += (H * 0.46 - cam.screenY) * 12 * rawDt;
     cam.zoom += (slowMoZoom - cam.zoom) * 11 * rawDt;
   } else {
     const midX = (p1.x + p2.x) * 0.5;
@@ -293,6 +340,10 @@ function drawSkyAndBackdrop() {
   if (domainState.active) { grad.addColorStop(0, '#1f0512'); grad.addColorStop(1, '#4c0519'); }
   else { grad.addColorStop(0, g.sky[0]); grad.addColorStop(0.55, g.sky[1]); grad.addColorStop(1, g.sky[2]); }
   ctx.fillStyle = grad; ctx.fillRect(0, 0, W, H);
+
+  if (skyTint.alpha > 0) {
+    ctx.save(); ctx.globalAlpha = skyTint.alpha; ctx.fillStyle = skyTint.color; ctx.fillRect(0, 0, W, H); ctx.restore();
+  }
 
   for (const s of stars) { ctx.fillStyle = `rgba(226,232,240,${0.25 + 0.5 * Math.sin(s.t)})`; ctx.beginPath(); ctx.arc(s.x, s.y, s.r, 0, Math.PI * 2); ctx.fill(); }
   for (const ss of shootingStars) { ctx.strokeStyle = 'rgba(255,255,255,0.65)'; ctx.lineWidth = 2; ctx.beginPath(); ctx.moveTo(ss.x, ss.y); ctx.lineTo(ss.x - ss.vx * 0.08, ss.y - ss.vy * 0.08); ctx.stroke(); }
@@ -339,29 +390,48 @@ function drawWorld() {
   ctx.strokeStyle = g.accent; ctx.lineWidth = 3.5;
   ctx.beginPath(); ctx.moveTo(-800, GROUND_Y); ctx.lineTo(WORLD_W + 800, GROUND_Y); ctx.stroke();
 
-  for (const cr of groundCracks) { ctx.save(); ctx.globalAlpha = Math.max(0, cr.life / cr.maxLife); ctx.strokeStyle = cr.glow; ctx.lineWidth = 3; ctx.beginPath(); ctx.moveTo(cr.x, GROUND_Y); ctx.lineTo(cr.x - cr.spread * 0.25, GROUND_Y + cr.depth * 0.5); ctx.lineTo(cr.x + cr.spread * 0.2, GROUND_Y + cr.depth); ctx.stroke(); ctx.restore(); }
+  for (const cr of groundCracks) { ctx.save(); ctx.globalAlpha = Math.max(0, cr.life / cr.maxLife); ctx.strokeStyle = cr.glow; ctx.lineWidth = 3.5; ctx.beginPath(); ctx.moveTo(cr.x, GROUND_Y); ctx.lineTo(cr.x - cr.spread * 0.25, GROUND_Y + cr.depth * 0.5); ctx.lineTo(cr.x + cr.spread * 0.2, GROUND_Y + cr.depth); ctx.stroke(); ctx.restore(); }
   for (const d of debris) { ctx.save(); ctx.translate(d.x, d.y); ctx.rotate(d.rot); ctx.fillStyle = '#475569'; ctx.fillRect(-d.size / 2, -d.size / 2, d.size, d.size); ctx.restore(); }
 
   if (slowMoTimer > 0) {
-    ctx.fillStyle = 'rgba(2, 4, 12, 0.55)';
+    ctx.fillStyle = 'rgba(2, 4, 12, 0.58)';
     ctx.fillRect(-800, -900, WORLD_W + 1600, 2200);
   }
 
   if (activeSigil && activeSigil.timer > 0) {
     ctx.save(); ctx.translate(activeSigil.x, activeSigil.y); ctx.rotate(performance.now() * 0.006);
-    ctx.strokeStyle = activeSigil.color; ctx.shadowColor = activeSigil.color; ctx.shadowBlur = 24; ctx.lineWidth = 3;
-    ctx.beginPath(); ctx.arc(0, 0, 78, 0, Math.PI * 2); ctx.stroke();
-    ctx.strokeRect(-54, -54, 108, 108); ctx.restore();
+    ctx.strokeStyle = activeSigil.color; ctx.shadowColor = activeSigil.color; ctx.shadowBlur = 26; ctx.lineWidth = 3.5;
+    ctx.beginPath(); ctx.arc(0, 0, 84, 0, Math.PI * 2); ctx.stroke();
+    ctx.strokeRect(-58, -58, 116, 116);
+    ctx.rotate(Math.PI / 4); ctx.strokeRect(-58, -58, 116, 116);
+    ctx.restore();
   }
-  for (const cl of clones) { ctx.save(); ctx.globalAlpha = 0.55; ctx.strokeStyle = cl.color; ctx.lineWidth = 4; ctx.beginPath(); ctx.moveTo(cl.x, cl.y - 32); ctx.lineTo(cl.x, cl.y - 58); ctx.stroke(); ctx.restore(); }
+  for (const cl of clones) {
+    ctx.save(); ctx.globalAlpha = 0.65; ctx.strokeStyle = cl.color; ctx.shadowColor = cl.color; ctx.shadowBlur = 14; ctx.lineWidth = 4.5;
+    ctx.beginPath(); ctx.moveTo(cl.x, cl.y - 25); ctx.lineTo(cl.x, cl.y - 60); ctx.stroke();
+    ctx.beginPath(); ctx.arc(cl.x, cl.y - 72, 9, 0, Math.PI * 2); ctx.stroke(); ctx.restore();
+  }
 
   p1.draw(ctx); p2.draw(ctx);
 
   for (const pr of projectiles) {
-    ctx.save(); ctx.shadowColor = pr.color; ctx.shadowBlur = 20;
+    ctx.save(); ctx.shadowColor = pr.color; ctx.shadowBlur = 28;
     if (pr.type === 'bullet') {
       ctx.fillStyle = pr.color; ctx.fillRect(pr.x - 18, pr.y - 4, 36, 8);
       ctx.fillStyle = '#ffffff'; ctx.fillRect(pr.x - 14, pr.y - 2, 28, 4);
+    } else if (pr.type === 'kame_beam') {
+      const a = Math.min(1, pr.life / (pr.maxLife * 0.35));
+      const bx = pr.dir > 0 ? pr.x : pr.x - pr.len;
+      ctx.globalAlpha = a * 0.45; ctx.fillStyle = pr.color; ctx.fillRect(bx, pr.y - pr.w * 0.65, pr.len, pr.w * 1.3);
+      ctx.globalAlpha = a * 0.85; ctx.fillRect(bx, pr.y - pr.w * 0.38, pr.len, pr.w * 0.76);
+      ctx.globalAlpha = a; ctx.fillStyle = '#ffffff'; ctx.fillRect(bx, pr.y - pr.w * 0.18, pr.len, pr.w * 0.36);
+      // Vòng năng lượng bao quanh họng pháo
+      ctx.strokeStyle = '#ffffff'; ctx.lineWidth = 4;
+      ctx.beginPath(); ctx.ellipse(pr.x, pr.y, 18, pr.w * 0.75, 0, 0, Math.PI * 2); ctx.stroke();
+    } else if (pr.type === 'dragon_pillar') {
+      const a = Math.min(1, pr.life / (pr.maxLife * 0.35));
+      ctx.globalAlpha = a * 0.45; ctx.fillStyle = pr.color; ctx.fillRect(pr.x - pr.w * 0.7, -600, pr.w * 1.4, GROUND_Y + 600);
+      ctx.globalAlpha = a; ctx.fillStyle = '#ffffff'; ctx.fillRect(pr.x - pr.w * 0.22, -600, pr.w * 0.44, GROUND_Y + 600);
     }
     ctx.restore();
   }
@@ -371,8 +441,12 @@ function drawWorld() {
 
   drawFullScreenEffects();
   if (p1.wallCling.active || p2.wallCling.active) { ctx.strokeStyle = '#22d3ee'; ctx.lineWidth = 6; ctx.strokeRect(3, 3, W - 6, GROUND_Y - 3); }
-  if (timeFreeze.active) { ctx.fillStyle = 'rgba(16, 185, 129, 0.14)'; ctx.fillRect(0, 0, W, H); }
-  if (impactFlash > 0) { ctx.fillStyle = 'rgba(255, 255, 255, 0.65)'; ctx.fillRect(0, 0, W, H); }
+  if (timeFreeze.active) { ctx.fillStyle = 'rgba(16, 185, 129, 0.16)'; ctx.fillRect(0, 0, W, H); }
+  if (impactInvert > 0) {
+    ctx.save(); ctx.globalCompositeOperation = 'difference'; ctx.fillStyle = '#ffffff'; ctx.fillRect(0, 0, W, H); ctx.restore();
+  } else if (impactFlash > 0) {
+    ctx.fillStyle = 'rgba(255, 255, 255, 0.65)'; ctx.fillRect(0, 0, W, H);
+  }
   drawScreenOverlay();
 }
 
@@ -381,35 +455,39 @@ function drawFullScreenEffects() {
     ctx.save();
     if (se.type === 'sword_rain') {
       for (const sw of se.swords) {
-        ctx.strokeStyle = sw.color; ctx.shadowColor = sw.color; ctx.shadowBlur = 16; ctx.lineWidth = 5;
-        ctx.beginPath(); ctx.moveTo(sw.x, sw.y - 38); ctx.lineTo(sw.x, sw.y + 38); ctx.stroke();
-        ctx.strokeStyle = '#ffffff'; ctx.lineWidth = 2;
-        ctx.beginPath(); ctx.moveTo(sw.x, sw.y - 34); ctx.lineTo(sw.x, sw.y + 34); ctx.stroke();
+        ctx.strokeStyle = sw.color; ctx.shadowColor = sw.color; ctx.shadowBlur = 18; ctx.lineWidth = 5.5;
+        ctx.beginPath(); ctx.moveTo(sw.x, sw.y - 42); ctx.lineTo(sw.x, sw.y + 42); ctx.stroke();
+        ctx.strokeStyle = '#ffffff'; ctx.lineWidth = 2.2;
+        ctx.beginPath(); ctx.moveTo(sw.x, sw.y - 36); ctx.lineTo(sw.x, sw.y + 36); ctx.stroke();
       }
     } else if (se.type === 'sky_thunder') {
       for (const bx of se.bolts) {
-        ctx.strokeStyle = '#e0f2fe'; ctx.shadowColor = '#38bdf8'; ctx.shadowBlur = 24; ctx.lineWidth = 8;
+        ctx.strokeStyle = '#38bdf8'; ctx.shadowColor = '#38bdf8'; ctx.shadowBlur = 28; ctx.lineWidth = 12;
         ctx.beginPath(); ctx.moveTo(bx, 0);
-        let ly = 0; while (ly < GROUND_Y) { ly += 65; ctx.lineTo(bx + (Math.random() - 0.5) * 55, ly); }
-        ctx.stroke();
+        let ly = 0; while (ly < GROUND_Y) { ly += 65; ctx.lineTo(bx + (Math.random() - 0.5) * 55, ly); } ctx.stroke();
+        ctx.strokeStyle = '#ffffff'; ctx.lineWidth = 4; ctx.stroke();
       }
     } else if (se.type === 'meteor_storm') {
       for (const m of se.meteors) {
-        ctx.fillStyle = '#f97316'; ctx.shadowColor = '#ef4444'; ctx.shadowBlur = 24;
-        ctx.beginPath(); ctx.arc(m.x, m.y, m.r, 0, Math.PI * 2); ctx.fill();
-        ctx.fillStyle = '#fef08a'; ctx.beginPath(); ctx.arc(m.x, m.y, m.r * 0.5, 0, Math.PI * 2); ctx.fill();
+        ctx.strokeStyle = '#f97316'; ctx.lineWidth = m.r * 1.1; ctx.globalAlpha = 0.45;
+        ctx.beginPath(); ctx.moveTo(m.x, m.y); ctx.lineTo(m.x - m.vx * 0.14, m.y - m.vy * 0.14); ctx.stroke();
+        ctx.globalAlpha = 1; ctx.fillStyle = '#f97316'; ctx.beginPath(); ctx.arc(m.x, m.y, m.r, 0, Math.PI * 2); ctx.fill();
+        ctx.fillStyle = '#fef08a'; ctx.beginPath(); ctx.arc(m.x, m.y, m.r * 0.55, 0, Math.PI * 2); ctx.fill();
       }
     } else if (se.type === 'screen_slash') {
-      ctx.strokeStyle = '#f43f5e'; ctx.shadowColor = '#f43f5e'; ctx.shadowBlur = 30; ctx.lineWidth = 14;
+      const c = se.color || '#f43f5e';
+      ctx.strokeStyle = c; ctx.shadowColor = c; ctx.shadowBlur = 32; ctx.lineWidth = 16;
       ctx.beginPath(); ctx.moveTo(0, 120); ctx.lineTo(W, GROUND_Y + 180); ctx.stroke();
       ctx.beginPath(); ctx.moveTo(W, 120); ctx.lineTo(0, GROUND_Y + 180); ctx.stroke();
+      ctx.beginPath(); ctx.moveTo(0, GROUND_Y * 0.52); ctx.lineTo(W, GROUND_Y * 0.52); ctx.stroke();
       ctx.strokeStyle = '#ffffff'; ctx.lineWidth = 5;
       ctx.beginPath(); ctx.moveTo(0, 120); ctx.lineTo(W, GROUND_Y + 180); ctx.stroke();
       ctx.beginPath(); ctx.moveTo(W, 120); ctx.lineTo(0, GROUND_Y + 180); ctx.stroke();
+      ctx.beginPath(); ctx.moveTo(0, GROUND_Y * 0.52); ctx.lineTo(W, GROUND_Y * 0.52); ctx.stroke();
     } else if (se.type === 'black_hole') {
-      const r = 135 * Math.sin((se.life / se.maxLife) * Math.PI);
-      ctx.strokeStyle = '#c084fc'; ctx.shadowColor = '#a855f7'; ctx.shadowBlur = 35; ctx.lineWidth = 10;
-      ctx.beginPath(); ctx.ellipse(se.x, se.y, r * 1.9, r * 0.55, -0.25, 0, Math.PI * 2); ctx.stroke();
+      const r = 145 * Math.sin((se.life / se.maxLife) * Math.PI);
+      ctx.strokeStyle = '#c084fc'; ctx.shadowColor = '#a855f7'; ctx.shadowBlur = 36; ctx.lineWidth = 12;
+      ctx.beginPath(); ctx.ellipse(se.x, se.y, r * 2.1, r * 0.58, -0.25, 0, Math.PI * 2); ctx.stroke();
       ctx.fillStyle = '#020108'; ctx.beginPath(); ctx.arc(se.x, se.y, r, 0, Math.PI * 2); ctx.fill();
     }
     ctx.restore();
@@ -418,25 +496,18 @@ function drawFullScreenEffects() {
 
 function drawScreenOverlay() {
   if (slowMoTimer > 0) {
-    ctx.save();
-    ctx.strokeStyle = slowMoColor;
-    ctx.globalAlpha = 0.24;
-    ctx.lineWidth = 2.5;
+    ctx.save(); ctx.strokeStyle = slowMoColor; ctx.globalAlpha = 0.28; ctx.lineWidth = 2.8;
     const cx = W * 0.5, cy = H * 0.46;
-    for (let i = 0; i < 24; i++) {
-      const ang = (i / 24) * Math.PI * 2 + performance.now() * 0.002;
-      ctx.beginPath();
-      ctx.moveTo(cx + Math.cos(ang) * 190, cy + Math.sin(ang) * 190);
-      ctx.lineTo(cx + Math.cos(ang) * 650, cy + Math.sin(ang) * 650);
-      ctx.stroke();
+    for (let i = 0; i < 28; i++) {
+      const ang = (i / 28) * Math.PI * 2 + performance.now() * 0.002;
+      ctx.beginPath(); ctx.moveTo(cx + Math.cos(ang) * 180, cy + Math.sin(ang) * 180);
+      ctx.lineTo(cx + Math.cos(ang) * 680, cy + Math.sin(ang) * 680); ctx.stroke();
     }
     ctx.restore();
   }
 
   if (cinemaBarHeight > 1) {
-    ctx.fillStyle = '#000000';
-    ctx.fillRect(0, 0, W, cinemaBarHeight);
-    ctx.fillRect(0, H - cinemaBarHeight, W, cinemaBarHeight);
+    ctx.fillStyle = '#000000'; ctx.fillRect(0, 0, W, cinemaBarHeight); ctx.fillRect(0, H - cinemaBarHeight, W, cinemaBarHeight);
   }
 
   const placed = [];
@@ -453,6 +524,7 @@ function drawScreenOverlay() {
     ctx.fillStyle = '#ffffff'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle'; ctx.fillText(sb.text, sx, sy - boxH / 2 + 1);
     ctx.restore();
   }
+
   const bw = 265, bh = 10;
   ctx.fillStyle = 'rgba(15,23,42,0.75)'; ctx.fillRect(32, 56, bw, bh); ctx.fillStyle = p1.color; ctx.fillRect(32, 56, bw * (p1.hp / p1.maxHp), bh);
   ctx.fillStyle = 'rgba(15,23,42,0.75)'; ctx.fillRect(W - 32 - bw, 56, bw, bh); ctx.fillStyle = p2.color; ctx.fillRect(W - 32 - bw * (p2.hp / p2.maxHp), 56, bw * (p2.hp / p2.maxHp), bh);
@@ -460,11 +532,15 @@ function drawScreenOverlay() {
   if (!autoFight && !koScreen.active) { ctx.save(); ctx.textAlign = 'center'; ctx.font = '800 19px system-ui'; ctx.fillStyle = '#cbd5e1'; ctx.fillText('BẤM "▶ BẮT ĐẦU" ĐỂ GIAO CHIẾN', W / 2, 108); ctx.restore(); }
   if (banner.timer > 0) { ctx.save(); ctx.textAlign = 'center'; ctx.font = '900 23px system-ui'; ctx.fillStyle = banner.color; ctx.shadowColor = banner.color; ctx.shadowBlur = 16; ctx.fillText(banner.text, W / 2, 108); ctx.restore(); }
   if (koScreen.active) {
-    ctx.save(); ctx.font = '900 24px system-ui';
-    const kw = Math.min(W - 40, ctx.measureText(koScreen.title).width + 44);
-    ctx.fillStyle = 'rgba(15, 23, 42, 0.9)'; ctx.strokeStyle = '#fde047'; ctx.lineWidth = 3;
-    roundBox(ctx, W / 2 - kw / 2, GROUND_Y * 0.42, kw, 64, 14); ctx.fill(); ctx.stroke();
-    ctx.textAlign = 'center'; ctx.textBaseline = 'middle'; ctx.fillStyle = '#fde047'; ctx.fillText(koScreen.title, W / 2, GROUND_Y * 0.42 + 33); ctx.restore();
+    ctx.save();
+    const kw = W - 64, kh = 84, kx = 32, ky = GROUND_Y * 0.4;
+    ctx.fillStyle = 'rgba(9, 13, 24, 0.94)'; ctx.strokeStyle = '#fde047'; ctx.lineWidth = 3.5;
+    roundBox(ctx, kx, ky, kw, kh, 16); ctx.fill(); ctx.stroke();
+    ctx.textAlign = 'center'; ctx.font = '900 24px system-ui'; ctx.fillStyle = '#fde047';
+    ctx.fillText(koScreen.title, W / 2, ky + 34);
+    ctx.font = '700 15px system-ui'; ctx.fillStyle = '#38bdf8';
+    ctx.fillText(koScreen.sub, W / 2, ky + 62);
+    ctx.restore();
   }
 }
 
@@ -476,22 +552,28 @@ document.getElementById('genre-select').onchange = (e) => applyGenre(e.target.va
 document.getElementById('btn-fetch-topic').onclick = () => fetchTopicAndBuildScript(document.getElementById('topic-input').value);
 const autoBtn = document.getElementById('btn-auto');
 autoBtn.onclick = () => {
-  autoFight = !autoFight; autoBtn.textContent = autoFight ? '⏸ Tạm Dừng' : '▶ Bắt Đầu'; autoBtn.classList.toggle('running', autoFight);
+  if (matchEnded) resetArena();
+  autoFight = !autoFight;
+  autoBtn.textContent = autoFight ? '⏸ Tạm Dừng' : '▶ Bắt Đầu';
+  autoBtn.classList.toggle('running', autoFight);
   if (autoFight) { sayBubble(p1, randQuote(QUOTES.clash), p1.glow, 1.8); sayBubble(p2, randQuote(QUOTES.clash), p2.glow, 1.8); }
 };
 document.getElementById('btn-weapon').onclick = () => { p1.cycleWeapon(); p2.cycleWeapon(); };
 document.getElementById('btn-screen-skill').onclick = () => {
-  triggerCinematicSlowMo(p1, 0.72, '#fde047', 1.72);
-  setTimeout(() => triggerFullScreenSkill(p1, p2), 480);
+  if (matchEnded) resetArena();
+  triggerCinematicSlowMo(p1, 0.72, '#fde047', 1.75);
+  setTimeout(() => triggerSpectacularSkill(p1, p2, ['kame_beam', 'dragon_pillar', 'sword_rain', 'screen_slash', 'black_hole'][Math.floor(Math.random() * 5)], '#fde047'), 460);
 };
 document.getElementById('btn-reroll-p1').onclick = () => { p1.reroll10(); p2.reroll10(); renderSkillBar(); };
 document.getElementById('btn-autostop').onclick = (e) => { autoStopOnKO = !autoStopOnKO; e.target.textContent = autoStopOnKO ? '🎬 Dừng K.O.: BẬT' : '🎬 Dừng K.O.: TẮT'; };
 document.getElementById('btn-jump').onclick = () => { p1.leapToSky(p2.x); p2.leapToSky(p1.x); };
-document.getElementById('btn-ulti').onclick = () => triggerUltimateFinisher(p1, p2, ULTIMATE_IDS[Math.floor(Math.random() * ULTIMATE_IDS.length)]);
+document.getElementById('btn-ulti').onclick = () => {
+  if (matchEnded) resetArena();
+  triggerUltimateFinisher(p1, p2, ULTIMATE_IDS[Math.floor(Math.random() * ULTIMATE_IDS.length)]);
+};
 document.getElementById('btn-reset').onclick = () => {
   autoFight = false; autoBtn.textContent = '▶ Bắt Đầu'; autoBtn.classList.remove('running');
-  p1.x = WORLD_W / 2 - 150; p1.y = GROUND_Y; p1.vx = 0; p1.vy = 0; p1.hp = 1000;
-  p2.x = WORLD_W / 2 + 150; p2.y = GROUND_Y; p2.vx = 0; p2.vy = 0; p2.hp = 1000; initEnvironment();
+  resetArena();
 };
 document.getElementById('btn-eye').onclick = () => document.getElementById('drawer').classList.toggle('hidden-ui');
 
